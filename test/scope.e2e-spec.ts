@@ -87,19 +87,17 @@ describe('scope, frozen Z-report, branch prices, quote warnings', () => {
     expect((await s.admin.get(`/products/${arm.id}`)).body.variants[0].retailPrice).toBe(100);
   });
 
-  it('variantsiz mahsulot qoldig\'i bilan variantliga o\'tkazilmaydi (qoldiq yashirin qolmasin); qoldiq 0 bo\'lsa o\'tadi', async () => {
+  it('variantsiz mahsulot qoldig\'i bilan variantliga o\'tkazilsa — qoldiq yo\'qolmaydi, tanlangan variantga ko\'chadi (409 emas)', async () => {
     const c = s.admin.at(branchB);
     const p = await makeProduct(c, s, { stock: 3, price: 1000 });
     const full = (await c.get(`/products/${p.id}`)).body;
     const toVariable = { name: full.name, categoryId: full.categoryId, sku: full.sku, baseUnit: full.baseUnit, isDivisible: full.isDivisible, conversions: [], isVariable: true, variants: [{ name: 'A', retailPrice: 1000 }], version: full.version };
     const r = await c.put(`/products/${p.id}`, toVariable);
-    expect(code(r)).toBe('in_use');
-    expect(r.body.error.message).toMatch(/qoldiq/);
-    await c.post('/stock-adjustments', { productId: p.id, newStock: 0, reason: 'test' });
-    const ok = await c.put(`/products/${p.id}`, toVariable);
-    expect(ok.status).toBe(200);
-    expect(ok.body.isVariable).toBe(true);
-    expect(ok.body.stock).toBe(0);
+    expect(r.status).toBe(200);
+    expect(r.body.isVariable).toBe(true);
+    // asosiy qatordagi qoldiq yashirin qolmaydi: variantlar yig'indisi 3 (A varianti 3 ta)
+    expect(r.body.stock).toBe(3);
+    expect(r.body.variants[0]).toMatchObject({ name: 'A', stock: 3 });
   });
 
   it('quote: muddati o\'tgan mijoz va limit oshishi ogohlantirish sifatida (sotuvni to\'xtatmaydi)', async () => {
