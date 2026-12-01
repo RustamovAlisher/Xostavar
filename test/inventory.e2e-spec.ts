@@ -293,5 +293,39 @@ describe('inventory (TZ 7.4, 8.5, 8.6, 9.5)', () => {
       const logs = (await s.admin.get(`/audit-logs?q=${encodeURIComponent("variantiga o'tkazildi")}&pageSize=50`)).body.items as { targetId: string; details: string }[];
       expect(logs.find((l) => l.targetId === p.id)?.details).toMatch(/7 piece.*"3 x 1"/);
     });
+
+    it("noto'g'ri variantga o'tib qolsa — qoldiq va tarix bo'sh variantga ko'chiriladi; band variantga ko'chirib bo'lmaydi", async () => {
+      const p = await makeProduct(s.admin, s, { name: uniq('Setka '), price: 25000, stock: 10, cost: 21000 });
+      const close = await ensureShift(s.admin);
+      const sale = (await s.admin.post('/sales', { lines: [{ productId: p.id, unit: 'piece', qty: 3 }], payments: [{ methodId: s.methods.cash, amount: 75000 }] })).body;
+      await close();
+      const g = (await s.admin.get(`/products/${p.id}`)).body;
+      // Xato: qoldiq "3x5" ga berildi, unga forma 30 000 tannarx yozdi
+      const r = (await s.admin.put(`/products/${p.id}`, {
+        name: g.name, categoryId: g.categoryId, sku: g.sku, baseUnit: 'piece', isDivisible: false, conversions: [], isVariable: true, version: g.version,
+        variants: [{ name: '3 x 1', retailPrice: 25000 }, { name: '3x5', retailPrice: 35000, costPrice: 30000 }, { name: '3x7', retailPrice: 40000 }], baseStockToVariant: 1,
+      })).body;
+      const [v31, v35, v37] = ['3 x 1', '3x5', '3x7'].map((n) => r.variants.find((v: { name: string }) => v.name === n));
+      expect(v35.stock).toBe(7);
+
+      const m = await s.admin.post(`/products/${p.id}/variants/${v35.id}/move-history`, { toVariantId: v31.id }, { idem: false });
+      expect(m.status).toBe(200);
+      const a = m.body.variants.find((v: { id: string }) => v.id === v31.id);
+      const b = m.body.variants.find((v: { id: string }) => v.id === v35.id);
+      expect(a).toMatchObject({ stock: 7, costPrice: 21000 });
+      expect(b.stock ?? 0).toBe(0);
+      expect(m.body.version).toBe(r.version + 1);
+      const mv = (await s.admin.get(`/stock-movements?productId=${p.id}&variantId=${v31.id}&pageSize=50`)).body.items as { qtyBase: number }[];
+      expect(mv.reduce((x, y) => x + y.qtyBase, 0)).toBe(7);
+      expect((await s.admin.get(`/sales/${sale.id}`)).body.lines[0].variantName).toBe('3 x 1');
+
+      // Qabul qiluvchida tarix bor → 409; bo'sh manbadan → 422; bir xil → 422; huquqsiz → 403
+      expect(code(await s.admin.post(`/products/${p.id}/variants/${v37.id}/move-history`, { toVariantId: v31.id }, { idem: false }))).toBe('in_use');
+      expect(code(await s.admin.post(`/products/${p.id}/variants/${v37.id}/move-history`, { toVariantId: v35.id }, { idem: false }))).toBe('validation_failed');
+      expect(code(await s.admin.post(`/products/${p.id}/variants/${v31.id}/move-history`, { toVariantId: v31.id }, { idem: false }))).toBe('validation_failed');
+      await s.admin.post('/stock-in', { lines: [{ productId: p.id, variantId: v37.id, unit: 'piece', qty: 1 }] });
+      expect(code(await s.admin.post(`/products/${p.id}/variants/${v31.id}/move-history`, { toVariantId: v37.id }, { idem: false }))).toBe('in_use');
+      expect((await s.kassir.post(`/products/${p.id}/variants/${v31.id}/move-history`, { toVariantId: v35.id }, { idem: false })).status).toBe(403);
+    });
   });
 });

@@ -241,6 +241,30 @@ export class CatalogService {
     return this.get(user, branchId, id);
   }
 
+  /**
+   * Xato tuzatish: variantning qoldig'i va butun tarixi boshqa variantga ko'chiriladi
+   * (masalan variantga o'tishda qoldiq noto'g'ri variantga berilgan bo'lsa). Qabul qiluvchi variant bo'sh bo'lishi shart.
+   */
+  async moveVariantHistory(user: AuthUser, branchId: string | null, id: string, fromId: string, toId: string): Promise<ProductView> {
+    await runTx(this.db, async (tx) => {
+      const p = await this.repo.findByIdForUpdate(tx, id);
+      if (!p) throw notFound('Mahsulot');
+      if (fromId === toId) throw unprocessable('validation_failed', 'Boshqa variantni tanlang');
+      const vs = await this.repo.activeVariants(tx, id);
+      const from = vs.find((v) => v.id === fromId);
+      const to = vs.find((v) => v.id === toId);
+      if (!from || !to) throw notFound('Variant');
+      if ((await this.repo.variantMovementCount(tx, toId)) > 0 || (await this.repo.stockedVariants(tx, [toId])).length) {
+        throw conflict('in_use', `"${to.name}" variantining o'z qoldig'i yoki tarixi bor — faqat bo'sh variantga ko'chirish mumkin`);
+      }
+      if (!(await this.repo.variantMovementCount(tx, fromId))) throw unprocessable('validation_failed', `"${from.name}" variantida ko'chiradigan qoldiq yoki tarix yo'q`);
+      const moved = await this.repo.moveVariantHistory(tx, fromId, toId, to.name);
+      await this.repo.updateProduct(tx, id, { version: p.version + 1 });
+      await this.audit.log(user, { action: 'edit', module: 'Mahsulotlar', targetId: id, targetName: p.name, details: `Qoldiq (${moved} ${p.baseUnit}) va tarix "${from.name}" variantidan "${to.name}" variantiga ko'chirildi` }, tx);
+    });
+    return this.get(user, branchId, id);
+  }
+
   /** TZ 8.11: tarixi bor mahsulot yumshoq o'chiriladi; qoldig'i bo'lsa o'chirilmaydi. */
   async remove(user: AuthUser, id: string) {
     const files = await runTx(this.db, async (tx) => {

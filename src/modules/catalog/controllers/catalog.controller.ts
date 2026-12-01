@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { IMAGE_MAX_BYTES } from '../../../common/utils/images.js';
 import { BranchId, BranchScoped, CurrentUser, Perms, Req, type AuthRequest, type AuthUser } from '../../../common/decorators/auth-context.js';
-import { BranchPriceDto, ProductDto, ProductListQuery } from '../dto/catalog.dto.js';
+import { BranchPriceDto, MoveVariantHistoryDto, ProductDto, ProductListQuery } from '../dto/catalog.dto.js';
 import { CatalogService } from '../services/catalog.service.js';
 import { ProductImageService, type UploadedImage } from '../services/product-image.service.js';
 import { InventoryService } from '../../inventory/services/inventory.service.js';
@@ -112,6 +112,14 @@ export class CatalogController {
   @BranchScoped()
   clearBranchPrice(@CurrentUser() u: AuthUser, @BranchId() branchId: string, @Param('id', ParseUUIDPipe) id: string, @Query('variantId') variantId?: string) {
     return this.catalog.clearBranchPrice(u, branchId, id, variantId || undefined);
+  }
+
+  /** Xato tuzatish: variant qoldig'i va tarixini boshqa (bo'sh) variantga ko'chirish. */
+  @Post(':id/variants/:variantId/move-history')
+  @Perms('edit_product')
+  @HttpCode(200)
+  moveVariantHistory(@CurrentUser() u: AuthUser, @Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('variantId', ParseUUIDPipe) variantId: string, @Body() dto: MoveVariantHistoryDto) {
+    return this.catalog.moveVariantHistory(u, req.branchId ?? null, id, variantId, dto.toVariantId);
   }
 
   @Delete(':id')

@@ -54,6 +54,10 @@ export class ProductListQuery extends PageQuery {
   @IsOptional() @IsString() lowStock?: string;
 }
 
+export class MoveVariantHistoryDto {
+  @IsUUID() toVariantId: string;
+}
+
 /** Filial bo'yicha narx (TZ 7.3): qator bo'lmasa umumiy narx ishlatiladi. */
 export class BranchPriceDto {
   @IsOptional() @IsUUID() variantId?: string;

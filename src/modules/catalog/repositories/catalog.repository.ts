@@ -225,6 +225,39 @@ export class CatalogRepository {
     return moved;
   }
 
+  /** Variantning ombor harakatlari soni (tarixi bormi). */
+  async variantMovementCount(tx: DbOrTx, variantId: string): Promise<number> {
+    const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(stockMovements).where(eq(stockMovements.variantId, variantId));
+    return r?.n ?? 0;
+  }
+
+  /**
+   * Variantning butun qoldig'i va tarixi (qoldiq qatorlari, kirim qatorlari, jurnal, sotuv qatorlari) boshqa — bo'sh — variantga ko'chadi.
+   * Tannarx ko'chgan kirimlar bo'yicha o'rtacha qilib qayta hisoblanadi (kirim tannarxi bo'lsa). Ko'chgan jami qoldiq qaytadi.
+   */
+  async moveVariantHistory(tx: DbOrTx, fromId: string, toId: string, toName: string): Promise<number> {
+    const rows = await tx.select().from(stockLevels).where(eq(stockLevels.variantId, fromId));
+    let moved = 0;
+    for (const row of rows) {
+      moved += Number(row.stock);
+      const [target] = await tx.select({ id: stockLevels.id }).from(stockLevels).where(and(eq(stockLevels.branchId, row.branchId), eq(stockLevels.variantId, toId)));
+      if (target) {
+        await tx.update(stockLevels).set({ stock: row.stock, costPrice: row.costPrice }).where(eq(stockLevels.id, target.id));
+        await tx.delete(stockLevels).where(eq(stockLevels.id, row.id));
+      } else {
+        await tx.update(stockLevels).set({ variantId: toId }).where(eq(stockLevels.id, row.id));
+      }
+    }
+    await tx.update(stockReceiptLines).set({ variantId: toId }).where(eq(stockReceiptLines.variantId, fromId));
+    await tx.update(stockMovements).set({ variantId: toId }).where(eq(stockMovements.variantId, fromId));
+    await tx.update(saleLines).set({ variantId: toId, variantName: toName }).where(eq(saleLines.variantId, fromId));
+    await tx.execute(sql`update stock_levels sl set cost_price = c.avg from (
+        select r.branch_id, sum(l.total_cost) / nullif(sum(l.qty_base), 0) as avg
+        from stock_receipt_lines l join stock_receipts r on r.id = l.receipt_id where l.variant_id = ${toId} and l.total_cost > 0 group by 1
+      ) c where sl.variant_id = ${toId} and sl.branch_id = c.branch_id and c.avg > 0`);
+    return moved;
+  }
+
   /** Olib tashlangan variantlar: yumshoq o'chirish (SKU bo'shatiladi) + qoldiq qatorlari o'chiriladi. */
   async softDeleteVariants(tx: DbOrTx, variantIds: string[]) {
     await tx.update(productVariants).set({ deletedAt: new Date(), sku: sql`${productVariants.sku} || '#del#' || extract(epoch from now())::bigint` }).where(inArray(productVariants.id, variantIds));
