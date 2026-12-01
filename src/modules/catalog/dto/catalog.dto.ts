@@ -40,6 +40,8 @@ export class ProductDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) retailPriceUsd?: number | null;
   @IsBoolean() isVariable: boolean;
   @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => VariantDto) variants?: VariantDto[];
+  @ApiPropertyOptional({ description: "Variantsiz → variantli o'tishda mavjud qoldiq va tarix o'tadigan variant indeksi (standart 0)" })
+  @IsOptional() @IsInt() @Min(0) baseStockToVariant?: number;
   @ApiPropertyOptional({ description: 'Joriy filial uchun kam qoldiq chegarasi (stock_levels)' }) @IsOptional() @IsNumber() @Min(0) minStock?: number | null;
   @ApiPropertyOptional({ description: 'Joriy filial uchun tannarx (faqat view_cost_price)' }) @IsOptional() @IsNumber() @Min(0) costPrice?: number | null;
   @IsOptional() @IsInt() version?: number;

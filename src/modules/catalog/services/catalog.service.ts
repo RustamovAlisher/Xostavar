@@ -198,11 +198,8 @@ export class CatalogService {
       const { sku, variants } = await this.finalizeSkus(tx, dto, id);
       await this.assertCodesFree(tx, allCodes(sku, dto, variants), id);
 
-      // Variantsiz → variantli o'tish: asosiy qatorda qoldiq bo'lsa u ko'rinmay qolardi (variantlar yig'indisi ko'rsatiladi) — 409
-      if (!old.isVariable && dto.isVariable) {
-        const stocked = await this.repo.findStocked(tx, id, true);
-        if (stocked) throw conflict('in_use', `${stocked.branch} omborida ${Number(stocked.stock)} qoldiq bor — variantlarga o'tishdan oldin qoldiqni 0 ga keltiring`);
-      }
+      // Variantsiz → variantli o'tish: asosiy qoldiq va tarix tanlangan variantga ko'chiriladi (pastda, variantlar yozilgach)
+      const toVariantIdx = !old.isVariable && dto.isVariable ? Math.min(dto.baseStockToVariant ?? 0, variants.length - 1) : -1;
       // Variantlar: id bo'yicha yangilash; olib tashlanganlari — biror filialda qoldig'i bo'lsa 409, aks holda yumshoq o'chirish
       const existing = await this.repo.activeVariants(tx, id);
       const keep = new Set(dto.isVariable ? variants.map((v) => v.id).filter(Boolean) : []);
@@ -228,11 +225,17 @@ export class CatalogService {
           }
         }
       }
+      let movedNote = '';
+      if (toVariantIdx >= 0 && ids.has(toVariantIdx)) {
+        const target = variants[toVariantIdx];
+        const moved = await this.repo.moveBaseToVariant(tx, id, ids.get(toVariantIdx)!, target.name.trim());
+        movedNote = `; mavjud qoldiq (${moved} ${old.baseUnit}) va tarix "${target.name.trim()}" variantiga o'tkazildi`;
+      }
       await this.repo.updateProduct(tx, id, { ...toProductColumns(dto, sku), version: old.version + 1 });
       await this.writeChildren(tx, id, dto, dto.isVariable ? variants : [], ids);
       if (!dto.isVariable) await this.writeLevelFields(tx, user, branchId, id, null, dto);
       else for (const [i, v] of variants.entries()) await this.writeLevelFields(tx, user, branchId, id, ids.get(i) ?? null, v);
-      await this.audit.log(user, { action: 'edit', module: 'Mahsulotlar', targetId: id, targetName: dto.name.trim(), details: 'Mahsulot tahrirlandi', diff: { before: productSummary({ ...old, conversions: [], variants: [] } as unknown as ProductDto, old.sku), after: productSummary(dto, sku) } }, tx);
+      await this.audit.log(user, { action: 'edit', module: 'Mahsulotlar', targetId: id, targetName: dto.name.trim(), details: `Mahsulot tahrirlandi${movedNote}`, diff: { before: productSummary({ ...old, conversions: [], variants: [] } as unknown as ProductDto, old.sku), after: productSummary(dto, sku) } }, tx);
     });
     await removeProductFiles(this.uploadDir, orphanFiles);
     return this.get(user, branchId, id);

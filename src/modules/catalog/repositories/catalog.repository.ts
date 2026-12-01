@@ -196,6 +196,35 @@ export class CatalogRepository {
       .where(and(inArray(stockLevels.variantId, variantIds), gt(stockLevels.stock, 0)));
   }
 
+  /**
+   * Variantsiz → variantli o'tish: asosiy (variant_id NULL) qoldiq, filial narxi va butun tarix
+   * (kirim qatorlari, harakatlar jurnali, sotuv qatorlari) tanlangan variantga o'tkaziladi.
+   * Σ harakatlar = qoldiq invarianti saqlanadi (hammasi birga ko'chadi). Ko'chirilgan jami qoldiq qaytariladi.
+   */
+  async moveBaseToVariant(tx: DbOrTx, productId: string, variantId: string, variantName: string): Promise<number> {
+    const base = await tx.select().from(stockLevels).where(and(eq(stockLevels.productId, productId), isNull(stockLevels.variantId)));
+    let moved = 0;
+    for (const row of base) {
+      moved += Number(row.stock);
+      const [target] = await tx.select({ id: stockLevels.id }).from(stockLevels)
+        .where(and(eq(stockLevels.branchId, row.branchId), eq(stockLevels.productId, productId), eq(stockLevels.variantId, variantId)));
+      if (target) {
+        await tx.update(stockLevels).set({ stock: sql`${stockLevels.stock} + ${row.stock}`, costPrice: sql`coalesce(${stockLevels.costPrice}, ${row.costPrice})` }).where(eq(stockLevels.id, target.id));
+        await tx.delete(stockLevels).where(eq(stockLevels.id, row.id));
+      } else {
+        await tx.update(stockLevels).set({ variantId }).where(eq(stockLevels.id, row.id));
+      }
+    }
+    // Filial narxi: variantda allaqachon bo'lsa asosiysi o'chadi, aks holda ko'chadi
+    await tx.execute(sql`delete from branch_prices b where b.product_id = ${productId} and b.variant_id is null
+      and exists (select 1 from branch_prices x where x.branch_id = b.branch_id and x.product_id = ${productId} and x.variant_id = ${variantId})`);
+    await tx.update(branchPrices).set({ variantId }).where(and(eq(branchPrices.productId, productId), isNull(branchPrices.variantId)));
+    await tx.update(stockReceiptLines).set({ variantId }).where(and(eq(stockReceiptLines.productId, productId), isNull(stockReceiptLines.variantId)));
+    await tx.update(stockMovements).set({ variantId }).where(and(eq(stockMovements.productId, productId), isNull(stockMovements.variantId)));
+    await tx.update(saleLines).set({ variantId, variantName: sql`coalesce(${saleLines.variantName}, ${variantName})` }).where(and(eq(saleLines.productId, productId), isNull(saleLines.variantId)));
+    return moved;
+  }
+
   /** Olib tashlangan variantlar: yumshoq o'chirish (SKU bo'shatiladi) + qoldiq qatorlari o'chiriladi. */
   async softDeleteVariants(tx: DbOrTx, variantIds: string[]) {
     await tx.update(productVariants).set({ deletedAt: new Date(), sku: sql`${productVariants.sku} || '#del#' || extract(epoch from now())::bigint` }).where(inArray(productVariants.id, variantIds));

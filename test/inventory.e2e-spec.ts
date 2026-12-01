@@ -266,4 +266,32 @@ describe('inventory (TZ 7.4, 8.5, 8.6, 9.5)', () => {
       expect(left.totalCost).toBe(6000);
     });
   });
+
+  describe("variantsiz → variantli o'tish", () => {
+    it("qoldig'i va tarixi bor mahsulot variantli qilinsa — qoldiq, tannarx, kirim, jurnal va sotuvlar tanlangan variantga o'tadi", async () => {
+      const p = await makeProduct(s.admin, s, { name: uniq('Setka '), price: 25000, stock: 10, cost: 21000 });
+      const close = await ensureShift(s.admin);
+      expect((await s.admin.post('/sales', { lines: [{ productId: p.id, unit: 'piece', qty: 3 }], payments: [{ methodId: s.methods.cash, amount: 75000 }] })).status).toBe(201);
+      await close();
+      const g = (await s.admin.get(`/products/${p.id}`)).body;
+      const r = await s.admin.put(`/products/${p.id}`, {
+        name: g.name, categoryId: g.categoryId, sku: g.sku, baseUnit: 'piece', isDivisible: false, conversions: [], isVariable: true, version: g.version,
+        variants: [{ name: '3 x 2', retailPrice: 28000 }, { name: '3 x 1', retailPrice: 25000 }], baseStockToVariant: 1,
+      });
+      expect(r.status).toBe(200);
+      const v1 = r.body.variants.find((v: { name: string }) => v.name === '3 x 1');
+      const v2 = r.body.variants.find((v: { name: string }) => v.name === '3 x 2');
+      expect(v1).toMatchObject({ stock: 7, costPrice: 21000 });
+      expect(v2.stock ?? 0).toBe(0);
+      expect(r.body.stock).toBe(7);
+      // Jurnal variantga ko'chgan va yaxlit
+      const m = (await s.admin.get(`/stock-movements?productId=${p.id}&variantId=${v1.id}&pageSize=50`)).body.items as { qtyBase: number }[];
+      expect(m.reduce((a, x) => a + x.qtyBase, 0)).toBe(7);
+      // Endi variantga kirim va sotuv ishlaydi; eski kirimni o'chirish hamon "sotilgan" deb to'xtatiladi
+      expect((await s.admin.post('/stock-in', { lines: [{ productId: p.id, variantId: v1.id, unit: 'piece', qty: 5, costPerUnit: 21000 }] })).status).toBe(201);
+      expect((await s.admin.get(`/products/${p.id}`)).body.stock).toBe(12);
+      const logs = (await s.admin.get(`/audit-logs?q=${encodeURIComponent("variantiga o'tkazildi")}&pageSize=50`)).body.items as { targetId: string; details: string }[];
+      expect(logs.find((l) => l.targetId === p.id)?.details).toMatch(/7 piece.*"3 x 1"/);
+    });
+  });
 });
